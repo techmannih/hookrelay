@@ -38,21 +38,24 @@ export async function createKey(db: DB, wid: string, data: Data) {
   const secret = "hr_live_" + random(),
     kid = id(),
     now = iso();
-  const result = await stmt(
-    db,
-    `INSERT INTO api_keys(id,workspace_id,name,token_hash,prefix,scope,created_at,expires_at)
+  const [, result] = await db.batch([
+    stmt(db, "UPDATE workspaces SET name=name WHERE id=?", wid),
+    stmt(
+      db,
+      `INSERT INTO api_keys(id,workspace_id,name,token_hash,prefix,scope,created_at,expires_at)
     SELECT ?,?,?,?,?,?,?,? WHERE (SELECT count(*) FROM api_keys WHERE workspace_id=? AND revoked_at IS NULL AND expires_at>?)<20`,
-    kid,
-    wid,
-    name,
-    await digest(secret),
-    secret.slice(0, 16),
-    scope,
-    now,
-    after(days * 86400),
-    wid,
-    now,
-  ).run();
+      kid,
+      wid,
+      name,
+      await digest(secret),
+      secret.slice(0, 16),
+      scope,
+      now,
+      after(days * 86400),
+      wid,
+      now,
+    ),
+  ]);
   if (!result.meta.changes)
     return fail(
       429,

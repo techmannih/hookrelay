@@ -141,3 +141,42 @@ test("public and internal event-type limits preserve their existing callers", as
     internalType,
   );
 });
+
+test("concurrent registrations and key creation honor the workspace caps and persist the requested mode", async (t) => {
+  const { db, request } = await fixture(t);
+  for (let i = 0; i < 19; i++) {
+    assert.equal(
+      (
+        await request("endpoints", {
+          name: "Receiver " + i,
+          subscriptions: ["order.created"],
+        })
+      ).status,
+      201,
+    );
+    assert.equal((await request("api-keys", { name: "Key " + i })).status, 201);
+  }
+  const eps = await Promise.all(
+    ["A", "B"].map((name) =>
+      request("endpoints", {
+        name,
+        subscriptions: ["users.created"],
+        mode: "rate_limit",
+      }),
+    ),
+  );
+  assert.deepEqual(eps.map((x) => x.status).sort(), [201, 429]);
+  assert.equal(
+    eps.find((x) => x.status === 201).body.endpoint.mode,
+    "rate_limit",
+  );
+  assert.equal(
+    (await db.prepare("SELECT count(*) AS n FROM subscriptions").first()).n,
+    20,
+  );
+  const keys = await Promise.all(
+    ["A", "B"].map((name) => request("api-keys", { name })),
+  );
+  assert.deepEqual(keys.map((x) => x.status).sort(), [201, 429]);
+  assert.equal((await request("api-keys")).body.keys.length, 20);
+});

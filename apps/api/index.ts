@@ -179,30 +179,12 @@ async function route(request: Request, env: RelayEnv) {
       const eventTypes = subscriptions(data),
         name = field(data, "name", 80);
       const mode = receiverMode(data.mode ?? "success");
-      const count = await stmt(
-        db,
-        "SELECT count(*) AS n FROM endpoints WHERE workspace_id=?",
-        wid,
-      ).first<{ n: number }>();
-      if (Number(count?.n) >= 20)
-        return fail(
-          429,
-          "endpoint_limit",
-          "This workspace has reached its 20-endpoint limit.",
-        );
       const created = await createEndpoint(db, env, wid, {
         name,
         destination: "demo",
         eventTypes,
+        mode,
       });
-      if (mode !== "success")
-        await stmt(
-          db,
-          "UPDATE endpoints SET receiver_mode=? WHERE id=? AND workspace_id=?",
-          mode,
-          created.id,
-          wid,
-        ).run();
       return json(
         {
           endpoint: (await endpoints(db, wid)).find((x) => x.id === created.id),

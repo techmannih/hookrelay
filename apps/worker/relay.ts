@@ -59,26 +59,53 @@ export async function createEndpoint(
   const now = iso();
   const secret = await prepareEndpointSecret(env, wid, id);
   const eventTypes = Array.from(new Set<string>(data.eventTypes));
-  await db.batch([
+  const mode = data.mode ?? "success";
+  if (
+    typeof mode !== "string" ||
+    ![
+      "success",
+      "failure",
+      "timeout",
+      "rate-limit",
+      "bad-request",
+      "redirect",
+    ].includes(mode)
+  )
+    throw new RelayError(
+      400,
+      "invalid_receiver_mode",
+      "Choose a supported receiver behavior.",
+    );
+  const writes = await db.batch([
+    // Serialize workspace quotas before the counting statement on PostgreSQL.
+    stmt(db, "UPDATE workspaces SET name=name WHERE id=?", wid),
     stmt(
       db,
-      `INSERT INTO endpoints(id,workspace_id,name,destination,signing_ciphertext,created_at)
-      VALUES (?,?,?,'demo',?,?)`,
+      `INSERT INTO endpoints(id,workspace_id,name,destination,signing_ciphertext,created_at,receiver_mode)
+      SELECT ?,?,?,'demo',?,?,? WHERE (SELECT count(*) FROM endpoints WHERE workspace_id=?)<20`,
       id,
       wid,
       name,
       secret,
       now,
+      mode,
+      wid,
     ),
     ...eventTypes.map((type) =>
       stmt(
         db,
-        "INSERT INTO subscriptions(endpoint_id,event_type) VALUES (?,?)",
-        id,
+        "INSERT INTO subscriptions(endpoint_id,event_type) SELECT id,? FROM endpoints WHERE id=?",
         type,
+        id,
       ),
     ),
   ]);
+  if (!writes[1].meta.changes)
+    throw new RelayError(
+      429,
+      "endpoint_limit",
+      "This workspace has reached its 20-endpoint limit.",
+    );
   return {
     id,
     name,
