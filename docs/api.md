@@ -24,7 +24,7 @@ curl --fail-with-body "$HOOKRELAY_URL/v1/deliveries?status=failed" \
   -H "Authorization: Bearer $HOOKRELAY_KEY"
 ```
 
-Reusing an idempotency key with the same event type and equivalent JSON payload returns its original event and `duplicate: true`. Object property order is ignored and array order is significant. Reusing a key for different content returns 409. Each workspace has its own idempotency namespace.
+Reusing an idempotency key with the same event type and equivalent JSON payload returns its original event and `duplicate: true`. Object property order is ignored and array order is significant. Reusing a key for different content returns 409. Each workspace has its own idempotency namespace. Omit the header to create independent events. Sending an empty key returns 400.
 
 ## Access
 
@@ -71,7 +71,7 @@ Receiver modes are `success` (200), `failure` (503), `bad_request` (400), `timeo
 | POST `/deliveries/{id}/replay` | Dashboard session, failed delivery | 202, `{id, status: "queued"}`. Existing attempts are retained. |
 | GET `/overview?hours=24` | Dashboard session, 24 or 168 hours | `{hours, totals, series, deliveries, endpoints}` |
 
-Event payloads must be JSON objects of up to 16 KiB. The HTTP JSON body limit is 32 KiB. Supply an event type of up to 80 characters and an idempotency key of up to 160 characters. The workspace budget is 120 submission attempts per minute and 60 manual replays per minute.
+Event payloads must be JSON objects of up to 16 KiB. The HTTP JSON body limit is 32 KiB. Event types and exact subscriptions are case-sensitive, start with an ASCII letter and allow letters, digits, underscores, dots, colons and hyphens up to 80 total characters. An idempotency key can contain up to 160 characters. The workspace budget is 120 submission attempts per minute and 60 manual replays per minute.
 
 Event and delivery lists paginate at 50 rows. Pass the returned cursor unchanged through a URL query encoder. A null cursor marks the final page. Event search matches type or event ID. Delivery search matches the event type, endpoint name, delivery ID or event ID. Delivery states are `queued`, `processing`, `retrying`, `delivered` and `failed`. An accepted event can have zero deliveries if it had zero matching verified endpoints or the dispatcher has yet to run. Individual deliveries expose the attempt count, latest status code and next attempt time. The overview groups current outcomes by delivery creation hour in UTC. Success rate is the percentage delivered among completed deliveries, and is null when none have completed.
 

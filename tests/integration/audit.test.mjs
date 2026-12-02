@@ -1,0 +1,115 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { handleApi } from "../../apps/api/index.ts";
+import { openLocalDb } from "../../packages/db/local.ts";
+import {
+  createEndpoint,
+  dispatchOutbox,
+  processDelivery,
+  processDue,
+  submitEvent,
+} from "../../apps/worker/relay.ts";
+
+async function fixture(t) {
+  const db = openLocalDb();
+  t.after(() => db.close());
+  const env = { DB: db, RELAY_MASTER_KEY: btoa("test-key-fixture".repeat(2)) };
+  let cookie = "";
+  async function request(
+    path,
+    body,
+    headers = {},
+    method = body === undefined ? "GET" : "POST",
+  ) {
+    const response = await handleApi(
+      new Request("https://fixture.test/api/" + path, {
+        method,
+        headers: { cookie, "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+    const nextCookie = response.headers.get("set-cookie");
+    if (nextCookie) cookie = nextCookie.split(";")[0];
+    return { status: response.status, body: await response.json() };
+  }
+  const session = await request("signup", {
+    email: "tester@example.test",
+    name: "Tester",
+    password: "testing-lantern-82",
+    workspaceName: "Review",
+  });
+  assert.equal(session.status, 200);
+  return { db, env, request, workspace: session.body.workspace.id };
+}
+
+test("an explicit empty idempotency key is rejected; optional and valid keys retain their semantics", async (t) => {
+  const { db, request } = await fixture(t);
+  const body = { type: "order.created", payload: { name: "Mélina" } };
+  const blank = await request("events", body, { "Idempotency-Key": "" });
+  assert.equal(blank.status, 400);
+  assert.equal(blank.body.error.code, "invalid_idempotency_key");
+  assert.equal((await request("events", body)).status, 202);
+  const results = await Promise.all(
+    Array.from({ length: 12 }, () =>
+      request("events", body, { "Idempotency-Key": "sample" }),
+    ),
+  );
+  assert.equal(new Set(results.map((r) => r.body.event.id)).size, 1);
+  assert.equal(
+    (
+      await request(
+        "events",
+        { ...body, type: "order.updated" },
+        { "Idempotency-Key": "sample" },
+      )
+    ).status,
+    409,
+  );
+  assert.equal(
+    (await db.prepare("SELECT count(*) AS n FROM events").first()).n,
+    2,
+  );
+});
+
+test("public and internal event-type limits preserve their existing callers", async (t) => {
+  const { db, env, request, workspace } = await fixture(t);
+  const publicType = "A".repeat(80);
+  assert.equal(
+    (
+      await request("endpoints", {
+        name: "Public",
+        subscriptions: [publicType],
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (await request("events", { type: publicType, payload: {} })).status,
+    202,
+  );
+  const internalType = "A".repeat(100);
+  assert.equal(
+    (await request("events", { type: internalType, payload: {} })).status,
+    400,
+  );
+  assert.equal(
+    (
+      await request("endpoints", {
+        name: "Outside public contract",
+        subscriptions: [internalType],
+      })
+    ).status,
+    400,
+  );
+  await createEndpoint(db, env, workspace, {
+    name: "Service",
+    destination: "demo",
+    eventTypes: [internalType],
+  });
+  assert.equal(
+    (await submitEvent(db, workspace, { type: internalType, payload: {} }))
+      .event.type,
+    internalType,
+  );
+});

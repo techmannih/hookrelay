@@ -1,6 +1,7 @@
 import { stmt, type DB } from "../../packages/db/db.ts";
 import {
   createEndpoint,
+  validEventType,
   verifyEndpoint,
   submitEvent,
   replayDelivery,
@@ -42,7 +43,7 @@ function subscriptions(data: Data) {
     values.some(
       (v) =>
         typeof v !== "string" ||
-        (v !== "*" && !/^[a-z][a-z0-9._-]{0,79}$/.test(v)),
+        (v !== "*" && (v.length > 80 || !validEventType(v))),
     )
   )
     return fail(
@@ -241,7 +242,7 @@ async function route(request: Request, env: RelayEnv) {
           "payload_limit",
           "Event payloads may contain up to 16 KiB.",
         );
-      const key = request.headers.get("Idempotency-Key") || undefined;
+      const key = request.headers.get("Idempotency-Key") ?? undefined;
       if (key && key.length > 160)
         return fail(
           400,

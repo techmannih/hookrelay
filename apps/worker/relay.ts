@@ -20,7 +20,7 @@ export {
 } from "./queue.ts";
 
 const iso = () => new Date().toISOString();
-const validType = (value: unknown): value is string =>
+export const validEventType = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z][A-Za-z0-9_.:-]{0,99}$/.test(value);
 const missing = () =>
   new RelayError(404, "not_found", "This record could not be found.");
@@ -48,7 +48,7 @@ export async function createEndpoint(
     !Array.isArray(data.eventTypes) ||
     !data.eventTypes.length ||
     data.eventTypes.length > 32 ||
-    !data.eventTypes.every((t) => t === "*" || validType(t))
+    !data.eventTypes.every((t) => t === "*" || validEventType(t))
   )
     throw new RelayError(
       400,
@@ -211,7 +211,7 @@ export async function submitEvent(
   wid: string,
   data: { type: unknown; payload: unknown; idempotencyKey?: unknown },
 ) {
-  if (!validType(data.type))
+  if (!validEventType(data.type))
     throw new RelayError(
       400,
       "invalid_event_type",
