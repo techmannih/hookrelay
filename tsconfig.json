@@ -1,0 +1,6 @@
+{
+  "extends": "./apps/web/tsconfig.json",
+  "compilerOptions": {"allowImportingTsExtensions": true, "incremental": false},
+  "include": ["apps/**/*.ts", "apps/**/*.tsx", "packages/**/*.ts", "tests/**/*.ts"],
+  "exclude": ["**/node_modules", "**/.next", "**/out", "dist"]
+}

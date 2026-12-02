@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+dist/
+.data/
+*.tsbuildinfo
+test-results/
+playwright-report/
+.sites-runtime/
+.env
+.DS_Store
