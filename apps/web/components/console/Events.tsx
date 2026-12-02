@@ -4,6 +4,7 @@ import {
   Activity,
   Braces,
   CheckCircle2,
+  Clock3,
   CircleAlert,
   Inbox,
   Plus,
@@ -64,12 +65,18 @@ function Attempts({
               <span
                 className={
                   "hr-attempt-pin " +
-                  (a.statusCode && a.statusCode >= 200 && a.statusCode < 300
-                    ? "hr-pin-ok"
-                    : "hr-pin-error")
+                  (!a.finishedAt
+                    ? "hr-pin-waiting"
+                    : a.statusCode && a.statusCode >= 200 && a.statusCode < 300
+                      ? "hr-pin-ok"
+                      : "hr-pin-error")
                 }
               >
-                {a.statusCode && a.statusCode >= 200 && a.statusCode < 300 ? (
+                {!a.finishedAt ? (
+                  <Clock3 size={15} />
+                ) : a.statusCode &&
+                  a.statusCode >= 200 &&
+                  a.statusCode < 300 ? (
                   <CheckCircle2 size={15} />
                 ) : (
                   <CircleAlert size={15} />
@@ -84,12 +91,21 @@ function Attempts({
                   <small>{endpoints[a.deliveryId]}</small>
                 )}
                 <p>
-                  {formatDate(a.createdAt, true)} <span>·</span>{" "}
-                  {Math.round(a.durationMs)} ms
+                  {formatDate(a.createdAt, true)}
+                  {a.durationMs !== null && (
+                    <>
+                      {" "}
+                      <span>·</span> {Math.round(a.durationMs)} ms
+                    </>
+                  )}
                 </p>
                 {a.error && <small>{a.error}</small>}
               </div>
-              <code>{a.statusCode ?? "No response"}</code>
+              <code>
+                {!a.finishedAt
+                  ? "In progress"
+                  : (a.statusCode ?? "No response")}
+              </code>
             </li>
           ))}
         </ol>
@@ -282,7 +298,9 @@ export function EventDialog({
               </div>
             ) : (
               <p className="hr-muted">
-                No deliveries have been created for this event yet.
+                {data.event.status === "no_matches"
+                  ? "No active, verified endpoint was subscribed when this event was accepted."
+                  : "The dispatcher has not created deliveries for this event yet."}
               </p>
             )}
           </section>

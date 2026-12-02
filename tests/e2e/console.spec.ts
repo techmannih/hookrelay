@@ -164,3 +164,67 @@ test("a mobile workspace can create and revoke a scoped key", async ({
     ),
   ).toBe(true);
 });
+
+test("attempt history distinguishes in-flight, timed-out and finished HTTP work", async ({
+  page,
+}) => {
+  await openDemo(page);
+  await navigate(page, "Events");
+  // Deterministic snapshots keep the short in-flight interval visible to the browser.
+  await page.route("**/api/events/*", async (route) => {
+    const response = await route.fetch();
+    const detail = await response.json();
+    const now = new Date().toISOString();
+    const base = {
+      deliveryId: "fixture",
+      createdAt: now,
+      replayNumber: 0,
+      error: null,
+    };
+    detail.attempts = [
+      {
+        ...base,
+        id: "attempt-a",
+        number: 1,
+        statusCode: null,
+        durationMs: 2000,
+        finishedAt: now,
+      },
+      {
+        ...base,
+        id: "attempt-b",
+        number: 2,
+        statusCode: 204,
+        durationMs: 3,
+        finishedAt: now,
+      },
+      {
+        ...base,
+        id: "attempt-c",
+        number: 3,
+        statusCode: null,
+        durationMs: null,
+        finishedAt: null,
+      },
+    ];
+    await route.fulfill({ response, json: detail });
+  });
+  await page
+    .getByRole("button", { name: /^Open .+ event / })
+    .first()
+    .click();
+  const history = page
+    .getByRole("dialog", { name: "Event details" })
+    .getByRole("list");
+  await expect(
+    history.getByRole("listitem").filter({ hasText: "Attempt 1" }),
+  ).toContainText("No response");
+  await expect(
+    history.getByRole("listitem").filter({ hasText: "Attempt 2" }),
+  ).toContainText("204");
+  const pending = history
+    .getByRole("listitem")
+    .filter({ hasText: "Attempt 3" });
+  await expect(pending).toContainText("In progress");
+  await expect(pending).not.toContainText("0 ms");
+});

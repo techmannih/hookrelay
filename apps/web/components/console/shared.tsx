@@ -35,7 +35,8 @@ export type Attempt = {
   number: number;
   replayNumber?: number;
   statusCode: number | null;
-  durationMs: number;
+  durationMs: number | null;
+  finishedAt: string | null;
   error: string | null;
   createdAt: string;
 };

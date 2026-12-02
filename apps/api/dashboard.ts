@@ -83,6 +83,7 @@ type EventRow = {
   type: string;
   payload: string;
   createdAt: string;
+  dispatchedAt: string | null;
   deliveries: number;
   delivered: number;
   failed: number;
@@ -90,12 +91,13 @@ type EventRow = {
   processing: number;
   queued: number;
 };
-const eventSql = `SELECT e.id,e.event_type AS type,e.payload,e.created_at AS "createdAt",count(d.id) AS deliveries,
+const eventSql = `SELECT e.id,e.event_type AS type,e.payload,e.created_at AS "createdAt",o.dispatched_at AS "dispatchedAt",count(d.id) AS deliveries,
   SUM(CASE WHEN d.status='delivered' THEN 1 ELSE 0 END) AS delivered,SUM(CASE WHEN d.status='failed' THEN 1 ELSE 0 END) AS failed,
   SUM(CASE WHEN d.status='retrying' THEN 1 ELSE 0 END) AS retrying,SUM(CASE WHEN d.status='processing' THEN 1 ELSE 0 END) AS processing,
   SUM(CASE WHEN d.status='queued' THEN 1 ELSE 0 END) AS queued
-  FROM events e LEFT JOIN deliveries d ON d.event_id=e.id WHERE e.workspace_id=?`;
-const group = " GROUP BY e.id,e.event_type,e.payload,e.created_at";
+  FROM events e LEFT JOIN outbox o ON o.event_id=e.id LEFT JOIN deliveries d ON d.event_id=e.id WHERE e.workspace_id=?`;
+const group =
+  " GROUP BY e.id,e.event_type,e.payload,e.created_at,o.dispatched_at";
 function eventRow(row: EventRow) {
   const counts = {
     deliveries: Number(row.deliveries),
@@ -110,7 +112,9 @@ function eventRow(row: EventRow) {
         ? "processing"
         : counts.deliveries > 0 && counts.deliveries === counts.delivered
           ? "delivered"
-          : "queued";
+          : !counts.deliveries && row.dispatchedAt
+            ? "no_matches"
+            : "queued";
   return {
     id: row.id,
     type: row.type,

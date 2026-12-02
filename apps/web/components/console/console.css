@@ -646,6 +646,10 @@
   background: #fff0ee;
   color: #b34f3a;
 }
+.hr-pin-waiting {
+  background: #efeff7;
+  color: #605c78;
+}
 .hr-success {
   display: grid;
   gap: 0.8rem;

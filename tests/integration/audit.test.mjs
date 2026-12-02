@@ -72,6 +72,34 @@ test("an explicit empty idempotency key is rejected; optional and valid keys ret
   );
 });
 
+test("unmatched events finish visibly and a mixed-case custom exact subscription receives only its events", async (t) => {
+  const { db, env, request } = await fixture(t);
+  const first = (
+    await request("events", { type: "Order:Created", payload: { n: 1 } })
+  ).body.event;
+  const detail = async (id) => (await request("events/" + id)).body;
+  assert.equal((await detail(first.id)).event.status, "queued");
+  await dispatchOutbox(db);
+  assert.equal((await detail(first.id)).event.status, "no_matches");
+  assert.equal((await request("events")).body.events[0].status, "no_matches");
+  const endpoint = await request("endpoints", {
+    name: "Orders",
+    subscriptions: ["Order:Created"],
+  });
+  assert.equal(endpoint.status, 201);
+  assert.equal(
+    (await request("endpoints/" + endpoint.body.endpoint.id + "/verify", {}))
+      .status,
+    200,
+  );
+  const next = (
+    await request("events", { type: "Order:Created", payload: { n: 2 } })
+  ).body.event;
+  await processDue(db, env);
+  assert.equal((await detail(next.id)).event.status, "delivered");
+  assert.equal((await detail(first.id)).deliveries.length, 0);
+});
+
 test("public and internal event-type limits preserve their existing callers", async (t) => {
   const { db, env, request, workspace } = await fixture(t);
   const publicType = "A".repeat(80);
