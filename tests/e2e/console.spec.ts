@@ -165,6 +165,43 @@ test("a mobile workspace can create and revoke a scoped key", async ({
   ).toBe(true);
 });
 
+test("a draft in an old tab cannot submit into a newly active workspace", async ({
+  page,
+}) => {
+  await openDemo(page);
+  await navigate(page, "Events");
+  const eventList = await (await page.request.get("/api/events")).json();
+  // Hold the original list stable to exercise a mutation issued before the next poll.
+  await page.route("**/api/events?**", (route) =>
+    route.fulfill({ json: eventList }),
+  );
+  await page.getByRole("button", { name: "Send event", exact: true }).click();
+  const form = page.getByRole("dialog", { name: "Send an event" });
+  await form.getByLabel("Event type").fill("order.created");
+  await form.getByLabel("JSON payload").fill('{"reference":"old-draft"}');
+  const switched = await page.request.post("/api/signup", {
+    data: {
+      name: "Reviewer",
+      workspaceName: "Fresh console",
+      email: crypto.randomUUID() + "@example.test",
+      password: "sample-lantern-84",
+    },
+  });
+  expect(switched.status()).toBe(200);
+  const blocked = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/api/events",
+  );
+  await form.getByRole("button", { name: "Send event" }).click();
+  expect((await blocked).status()).toBe(409);
+  await expect(form).toHaveCount(0);
+  await expect(page.getByText("Fresh console", { exact: true })).toBeVisible();
+  expect(
+    (await (await page.request.get("/api/events")).json()).events,
+  ).toHaveLength(0);
+});
+
 test("attempt history distinguishes in-flight, timed-out and finished HTTP work", async ({
   page,
 }) => {

@@ -1,5 +1,11 @@
 "use client";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  ConsoleRequestError,
+  expectedWorkspace,
+  requestFailure,
+  requireCurrentWorkspace,
+} from "../model";
 import { Check, Copy as CopyGlyph, Search, X } from "lucide-react";
 
 export type Mode =
@@ -99,6 +105,7 @@ export async function request<T>(
   data?: unknown,
   opts: { signal?: AbortSignal; headers?: Record<string, string> } = {},
 ): Promise<T> {
+  const expected = expectedWorkspace(path);
   const res = await fetch("/api/" + path, {
     method,
     credentials: "same-origin",
@@ -107,14 +114,13 @@ export async function request<T>(
     headers: {
       ...(data !== undefined ? { "Content-Type": "application/json" } : {}),
       ...opts.headers,
+      ...(expected ? { "X-HookRelay-Workspace": expected } : {}),
     },
     ...(data !== undefined ? { body: JSON.stringify(data) } : {}),
   });
   const result = await res.json().catch(() => ({}));
-  if (!res.ok)
-    throw new Error(
-      result.error?.message || "The request could not be completed. Try again.",
-    );
+  requireCurrentWorkspace(expected);
+  if (!res.ok) requestFailure(res.status, result.error, expected);
   return result as T;
 }
 export function useData<T>(path: string, revision = 0, poll = 0) {
@@ -138,7 +144,14 @@ export function useData<T>(path: string, revision = 0, poll = 0) {
           setError("");
         }
       } catch (e) {
-        if (!ctl.signal.aborted && sequence === latest) setError(errorText(e));
+        if (!ctl.signal.aborted && sequence === latest) {
+          if (
+            e instanceof ConsoleRequestError &&
+            [401, 403, 404].includes(e.status)
+          )
+            setSnapshot(null);
+          setError(errorText(e));
+        }
       }
     };
     void load();

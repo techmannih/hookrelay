@@ -146,7 +146,9 @@ async function route(request: Request, env: RelayEnv) {
       await input(request),
       path === "/login" ? "login" : "signup",
     );
-  if (method === "POST" && path === "/logout") return logout(request, db);
+  const expectedWorkspace = request.headers.get("X-HookRelay-Workspace");
+  const signingOut = method === "POST" && path === "/logout";
+  if (signingOut && !expectedWorkspace) return logout(request, db);
   const bearer = request.headers.has("authorization");
   const canRead = method === "GET" && /^\/(events|deliveries)(\/|$)/.test(path);
   const canWrite = method === "POST" && path === "/events";
@@ -160,6 +162,15 @@ async function route(request: Request, env: RelayEnv) {
   const wid = signedIn
     ? signedIn.workspace.id
     : await bearerWorkspace(request, db, canRead ? "read" : "write");
+  // The optional dashboard precondition prevents a stale tab acting under a
+  // newly changed session cookie. Only the authenticated session grants access.
+  if (signedIn && expectedWorkspace && expectedWorkspace !== wid)
+    return fail(
+      409,
+      "workspace_changed",
+      "Your active workspace changed. Reload the console.",
+    );
+  if (signingOut) return logout(request, db);
   if (method === "GET" && path === "/session") return json(signedIn);
   if (method === "GET" && path === "/overview")
     return json(

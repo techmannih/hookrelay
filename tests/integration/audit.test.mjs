@@ -180,3 +180,44 @@ test("concurrent registrations and key creation honor the workspace caps and per
   assert.deepEqual(keys.map((x) => x.status).sort(), [201, 429]);
   assert.equal((await request("api-keys")).body.keys.length, 20);
 });
+
+test("dashboard workspace preconditions keep a changed browser session from reading or modifying a different workspace", async (t) => {
+  const { request, workspace } = await fixture(t);
+  assert.equal((await request("demo", {})).status, 200);
+  const oldView = { "X-HookRelay-Workspace": workspace };
+  for (const result of [
+    await request("overview", undefined, oldView),
+    await request("events", { type: "user.updated", payload: {} }, oldView),
+    await request("logout", {}, oldView),
+  ]) {
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error.code, "workspace_changed");
+  }
+  const session = (await request("session")).body;
+  assert.notEqual(session.workspace.id, workspace);
+  const current = { "X-HookRelay-Workspace": session.workspace.id };
+  assert.equal((await request("overview", undefined, current)).status, 200);
+});
+
+test("workspace access ends on membership removal and session expiration", async (t) => {
+  const { db, request, workspace } = await fixture(t);
+  const { user } = (await request("session")).body;
+  await db
+    .prepare("DELETE FROM members WHERE workspace_id=? AND user_id=?")
+    .bind(workspace, user.id)
+    .run();
+  assert.equal((await request("overview")).status, 401);
+  await db
+    .prepare("INSERT INTO members(workspace_id,user_id) VALUES (?,?)")
+    .bind(workspace, user.id)
+    .run();
+  assert.equal((await request("overview")).status, 200);
+  await db
+    .prepare("UPDATE sessions SET expires_at='2000-01-01' WHERE workspace_id=?")
+    .bind(workspace)
+    .run();
+  assert.equal(
+    (await request("events", { type: "order.updated", payload: {} })).status,
+    401,
+  );
+});

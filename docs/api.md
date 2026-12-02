@@ -30,6 +30,8 @@ Reusing an idempotency key with the same event type and equivalent JSON payload 
 
 The dashboard uses a seven-day HTTP-only, SameSite=Lax session cookie. HTTPS responses add the Secure attribute. Workspace membership and session expiry are checked on each protected dashboard request. Application keys use the `Authorization: Bearer` header. The database stores a SHA-256 digest, a display prefix, scope and expiry for each key. Revocation and expiry take effect on the next authenticated request.
 
+The browser also sends its displayed workspace ID in `X-HookRelay-Workspace` for workspace requests and sign-out. If another tab changes the active session, the server returns 409 with `workspace_changed` before performing the requested action. The console clears the old view and loads the active workspace. The session cookie supplies the caller's identity.
+
 | Scope | Access |
 | --- | --- |
 | `events:write` | Submit an event |

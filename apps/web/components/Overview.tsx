@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   call,
+  ConsoleRequestError,
   type Bucket,
   type DeliverySummary,
   type OverviewData,
@@ -262,7 +263,14 @@ export default function Overview({ revision, send, go, open }: Props) {
           setError("");
         }
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) {
+          if (
+            e instanceof ConsoleRequestError &&
+            [401, 403, 404].includes(e.status)
+          )
+            setData(null);
+          setError((e as Error).message);
+        }
       } finally {
         loading = false;
       }

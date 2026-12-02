@@ -38,7 +38,7 @@ import {
   EventDialog,
   NewEventDialog,
 } from "./console/ConsoleViews";
-import { call, type UserSession, type View } from "./model";
+import { bindWorkspace, call, type UserSession, type View } from "./model";
 const headings: Record<View, string> = {
   overview: "Overview",
   events: "Events",
@@ -298,6 +298,7 @@ export default function Console() {
     bootstrap()
       .then((s) => {
         if (live) {
+          bindWorkspace(s.workspace.id);
           setSession(s);
           setError("");
         }
@@ -338,7 +339,29 @@ export default function Console() {
     if (location.hash !== "#" + v) location.hash = v;
     window.scrollTo(0, 0);
   }
+  useEffect(() => {
+    const invalidate = (e: Event) => {
+      bindWorkspace(null);
+      setSession(null);
+      setSend(false);
+      setDelivery(null);
+      setEvent(null);
+      setMenu(false);
+      if ((e as CustomEvent<number>).detail === 401) setAccess("login");
+      else {
+        setAccess(null);
+        setRetry((value) => value + 1);
+      }
+    };
+    window.addEventListener("hookrelay-session-change", invalidate);
+    return () =>
+      window.removeEventListener("hookrelay-session-change", invalidate);
+  }, []);
   function signed(s: UserSession) {
+    bindWorkspace(s.workspace.id);
+    setSend(false);
+    setDelivery(null);
+    setEvent(null);
     setSession(s);
     setAccess(null);
     setMenu(false);
@@ -350,6 +373,10 @@ export default function Console() {
     setMenu(false);
     try {
       await call("logout", "POST", {});
+      bindWorkspace(null);
+      setSend(false);
+      setDelivery(null);
+      setEvent(null);
       setSession(null);
       setAccess("login");
       setError("");
@@ -507,6 +534,7 @@ export default function Console() {
             <>
               {view === "overview" ? (
                 <Overview
+                  key={session.workspace.id + session.user.id}
                   revision={revision}
                   send={() => setSend(true)}
                   go={go}
