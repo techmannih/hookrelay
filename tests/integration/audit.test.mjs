@@ -221,3 +221,150 @@ test("workspace access ends on membership removal and session expiration", async
     401,
   );
 });
+
+test("transport response families and Retry-After bounds use a single controlled send", async (t) => {
+  const { db, env, request } = await fixture(t);
+  const ep = (
+    await request("endpoints", { name: "Demo", subscriptions: ["*"] })
+  ).body.endpoint;
+  await request("endpoints/" + ep.id + "/verify", {});
+  const now = Date.parse("2030-01-01T00:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(Math, "random", () => 0.5);
+  let result;
+  const transport = t.mock.method(
+    globalThis,
+    "fetch",
+    async (request, options) => {
+      assert.equal(
+        new URL(request.url).pathname,
+        "/internal/receivers/" + ep.id,
+      );
+      assert.equal(options.redirect, "manual");
+      assert.ok(options.signal instanceof AbortSignal);
+      if (result instanceof Error) throw result;
+      return result;
+    },
+  );
+  const table = [
+    [204, null, "delivered", null],
+    [299, null, "delivered", null],
+    [300, null, "failed", null],
+    [499, null, "failed", null],
+    [500, null, "retrying", 550],
+    [599, null, "retrying", 550],
+    [null, null, "retrying", 550],
+    [429, "2", "retrying", 2000],
+    [429, new Date(now + 9000).toUTCString(), "retrying", 9000],
+    [429, "bad", "retrying", 550],
+    [429, "-1", "retrying", 550],
+    [429, new Date(now - 9000).toUTCString(), "retrying", 550],
+    [429, "999999", "retrying", 30000],
+  ];
+  for (const [code, header, status, delay] of table) {
+    const event = (
+      await request("events", { type: "order.created", payload: {} })
+    ).body.event;
+    await dispatchOutbox(db);
+    const id = (
+      await db
+        .prepare("SELECT id FROM deliveries WHERE event_id=?")
+        .bind(event.id)
+        .first()
+    ).id;
+    result =
+      code === null
+        ? new TypeError("Fixture transport unavailable")
+        : new Response(null, {
+            status: code,
+            headers: header ? { "Retry-After": header } : {},
+          });
+    await processDelivery(
+      db,
+      { ...env, RELAY_LOCAL_RECEIVER_ORIGIN: "http://127.0.0.1:5800" },
+      id,
+    );
+    const d = (await request("deliveries/" + id)).body;
+    assert.equal(d.delivery.status, status);
+    assert.equal(d.attempts.length, 1);
+    assert.equal(d.attempts[0].statusCode, code);
+    assert.equal(
+      d.delivery.nextAttemptAt === null
+        ? null
+        : Date.parse(d.delivery.nextAttemptAt) - now,
+      delay,
+    );
+  }
+  assert.equal(transport.mock.callCount(), table.length);
+});
+
+test("discarding an interrupted outbox transaction rolls back the event and its deduplication claim", async (t) => {
+  const { db, request } = await fixture(t);
+  await db
+    .prepare(
+      "CREATE TRIGGER pause_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT, 'fixture storage interruption'); END",
+    )
+    .run();
+  const body = { type: "order.created", payload: { n: 8 } },
+    key = { "Idempotency-Key": "order-8" };
+  assert.equal((await request("events", body, key)).status, 500);
+  assert.equal(
+    (await db.prepare("SELECT count(*) AS n FROM events").first()).n,
+    0,
+  );
+  await db.prepare("DROP TRIGGER pause_outbox").run();
+  assert.equal((await request("events", body, key)).status, 202);
+});
+
+test("a late worker result cannot replace a newer success and replay is rejected while automatic retry owns the delivery", async (t) => {
+  const { db, env, request } = await fixture(t);
+  const ep = (
+    await request("endpoints", {
+      name: "Demo",
+      subscriptions: ["*"],
+      mode: "failure",
+    })
+  ).body.endpoint;
+  await request("endpoints/" + ep.id + "/verify", {});
+  await request("events", { type: "order.created", payload: { id: 1 } });
+  await dispatchOutbox(db);
+  const delivery = (await db.prepare("SELECT id FROM deliveries").first()).id;
+  const reached = Promise.withResolvers(),
+    resume = Promise.withResolvers();
+  const slowerDb = {
+    ...db,
+    async batch(statements) {
+      if (statements[0].sql.startsWith("UPDATE delivery_attempts SET")) {
+        reached.resolve();
+        await resume.promise;
+      }
+      return db.batch(statements);
+    },
+  };
+  const late = processDelivery(slowerDb, env, delivery);
+  try {
+    await reached.promise;
+    await db.prepare("UPDATE deliveries SET lease_until='2000-01-01'").run();
+    await processDelivery(db, env, delivery);
+    const replays = await Promise.all([
+      request("deliveries/" + delivery + "/replay", {}),
+      request("deliveries/" + delivery + "/replay", {}),
+    ]);
+    assert.deepEqual(
+      replays.map((r) => r.status),
+      [409, 409],
+    );
+    await request("endpoints/" + ep.id, { mode: "success" }, {}, "PATCH");
+    await db.prepare("UPDATE deliveries SET next_at='2000-01-01'").run();
+    await processDelivery(db, env, delivery);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal(await late, false);
+  const result = (await request("deliveries/" + delivery)).body;
+  assert.equal(result.delivery.status, "delivered");
+  assert.deepEqual(
+    result.attempts.map((a) => a.statusCode),
+    [null, 200],
+  );
+});
