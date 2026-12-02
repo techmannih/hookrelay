@@ -12,6 +12,12 @@ export {
   handleReceiver,
   type RelayEnv,
 } from "./protocol.ts";
+export {
+  dispatchOutbox,
+  dueDeliveryIds,
+  processDelivery,
+  processDue,
+} from "./queue.ts";
 
 const iso = () => new Date().toISOString();
 const validType = (value: unknown): value is string =>
@@ -298,4 +304,33 @@ export async function submitEvent(
     },
     duplicate: false,
   };
+}
+
+export async function replayDelivery(db: DB, wid: string, did: string) {
+  const now = iso();
+  const changed = await stmt(
+    db,
+    `UPDATE deliveries
+    SET status='queued',run_attempts=0,replay_count=replay_count+1,next_at=?,updated_at=?
+    WHERE workspace_id=? AND id=? AND status='failed'`,
+    now,
+    now,
+    wid,
+    did,
+  ).run();
+  if (!changed.meta.changes) {
+    const exists = await stmt(
+      db,
+      "SELECT id FROM deliveries WHERE workspace_id=? AND id=?",
+      wid,
+      did,
+    ).first();
+    if (!exists) throw missing();
+    throw new RelayError(
+      409,
+      "replay_unavailable",
+      "Only a failed delivery can be replayed.",
+    );
+  }
+  return { id: did, status: "queued" };
 }
