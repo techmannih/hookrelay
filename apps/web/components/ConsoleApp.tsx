@@ -115,10 +115,12 @@ function Access({
   mode,
   close,
   success,
+  switchMode,
 }: {
   mode: "signup" | "login";
   close: () => void;
   success: (s: UserSession) => void;
+  switchMode: (mode: "signup" | "login") => void;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -178,21 +180,32 @@ function Access({
         <button className="button primary" disabled={busy}>
           {busy ? "Working…" : signup ? "Create workspace" : "Sign in"}
         </button>
+        <button
+          type="button"
+          className="button"
+          disabled={busy}
+          onClick={() => switchMode(signup ? "login" : "signup")}
+        >
+          {signup ? "Use an existing account" : "Create an account"}
+        </button>
       </form>
     </Modal>
   );
 }
 let pending: Promise<UserSession> | null = null;
+async function readSession(signal?: AbortSignal): Promise<UserSession | null> {
+  const res = await fetch("/api/session", { cache: "no-store", signal });
+  if (res.status === 401) return null;
+  if (!res.ok) throw new Error("The workspace could not load.");
+  return res.json() as Promise<UserSession>;
+}
 function bootstrap() {
   if (!pending)
-    pending = (async () => {
-      const res = await fetch("/api/session", { cache: "no-store" });
-      if (res.ok) return res.json() as Promise<UserSession>;
-      if (res.status !== 401) throw new Error("The workspace could not load.");
-      return call<UserSession>("demo", "POST", {});
-    })().finally(() => {
-      pending = null;
-    });
+    pending = readSession()
+      .then((s) => s ?? call<UserSession>("demo", "POST", {}))
+      .finally(() => {
+        pending = null;
+      });
   return pending;
 }
 function Quickstart({ go, send }: { go: (v: View) => void; send: () => void }) {
@@ -284,7 +297,7 @@ export default function Console() {
     [session, setSession] = useState<UserSession | null>(null),
     [error, setError] = useState(""),
     [revision, setRevision] = useState(0),
-    [opening, setOpening] = useState(false),
+    [opening, setOpening] = useState(true),
     [retry, setRetry] = useState(0);
   const [menu, setMenu] = useState(false),
     [mobile, setMobile] = useState(false),
@@ -309,6 +322,36 @@ export default function Console() {
       live = false;
     };
   }, [retry]);
+  useEffect(() => {
+    if (opening || session) return;
+    const controller = new AbortController();
+    let checking = false;
+    async function refresh() {
+      if (checking || document.visibilityState !== "visible") return;
+      checking = true;
+      try {
+        const active = await readSession(controller.signal);
+        if (active && !controller.signal.aborted) {
+          bindWorkspace(active.workspace.id);
+          setSession(active);
+          setAccess(null);
+          setMenu(false);
+          setError("");
+        }
+      } catch {
+        // A transient read failure can be retried on the next focus.
+      } finally {
+        checking = false;
+      }
+    }
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [opening, session]);
   useEffect(() => {
     const change = () => {
       setView(locationView());
@@ -343,6 +386,7 @@ export default function Console() {
     const invalidate = (e: Event) => {
       bindWorkspace(null);
       setSession(null);
+      setError("");
       setSend(false);
       setDelivery(null);
       setEvent(null);
@@ -385,6 +429,7 @@ export default function Console() {
     }
   }
   const change = () => setRevision((r) => r + 1);
+  const sessionUnknown = opening || (!session && !!error);
   const showAccess = (m: "login" | "signup") => {
     setMenu(false);
     setMobile(false);
@@ -434,6 +479,7 @@ export default function Console() {
         <div className="k-workspace-wrap">
           <button
             className="k-space-switch"
+            disabled={sessionUnknown}
             onClick={() => setMenu((m) => !m)}
             aria-expanded={menu}
           >
@@ -446,7 +492,7 @@ export default function Console() {
             </span>
             <ChevronsUpDown size={15} />
           </button>
-          {menu && (
+          {menu && !sessionUnknown && (
             <>
               <button
                 className="k-dismiss"
@@ -454,14 +500,18 @@ export default function Console() {
                 onClick={() => setMenu(false)}
               />
               <div className="k-space-menu">
-                <button onClick={() => showAccess("signup")}>
-                  <Plus size={15} />
-                  Create workspace
-                </button>
-                <button onClick={() => showAccess("login")}>
-                  <LogIn size={15} />
-                  Sign in
-                </button>
+                {!session && (
+                  <button onClick={() => showAccess("signup")}>
+                    <Plus size={15} />
+                    Create workspace
+                  </button>
+                )}
+                {(!session || session.workspace.demo) && (
+                  <button onClick={() => showAccess("login")}>
+                    <LogIn size={15} />
+                    {session ? "Use my account" : "Sign in"}
+                  </button>
+                )}
                 {session && (
                   <button onClick={logout}>
                     <LogOut size={15} />
@@ -489,15 +539,19 @@ export default function Console() {
             <BookOpen size={17} />
             API quickstart
           </a>
-          <div className="k-user">
-            <span>{session?.user.name.slice(0, 1).toUpperCase() || "H"}</span>
-            <div>
-              <strong>{session?.user.name || "HookRelay"}</strong>
-              <small>
-                {session?.workspace.demo ? "Demo workspace" : "Workspace owner"}
-              </small>
+          {session && (
+            <div className="k-user">
+              <span>{session.user.name.slice(0, 1).toUpperCase()}</span>
+              <div>
+                <strong>{session.user.name}</strong>
+                <small>
+                  {session.workspace.demo
+                    ? "Demo workspace"
+                    : "Workspace owner"}
+                </small>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </aside>
       <div className="k-body">
@@ -562,7 +616,15 @@ export default function Console() {
                     : "Welcome to HookRelay"}
               </h1>
               {error && <p role="alert">{error}</p>}
-              {!opening && (
+              {!opening && error && (
+                <button
+                  className="button primary"
+                  onClick={() => setRetry((r) => r + 1)}
+                >
+                  Try again
+                </button>
+              )}
+              {!sessionUnknown && (
                 <div>
                   <button
                     className="button primary"
@@ -583,7 +645,13 @@ export default function Console() {
         </main>
       </div>
       {access && (
-        <Access mode={access} close={() => setAccess(null)} success={signed} />
+        <Access
+          key={access}
+          mode={access}
+          close={() => setAccess(null)}
+          success={signed}
+          switchMode={setAccess}
+        />
       )}
       {send && (
         <NewEventDialog
