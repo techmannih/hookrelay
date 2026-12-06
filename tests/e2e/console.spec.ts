@@ -294,7 +294,10 @@ test("the workspace menu follows the demo, signed-in and signed-out sessions", a
   await expect(
     page.getByRole("button", { name: "Create an account" }),
   ).toHaveCount(0);
-  await page.getByRole("button", { name: "Use my account" }).click();
+  await expect(
+    page.getByRole("button", { name: "Use my account" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out" }).click();
   const form = page.getByRole("dialog", { name: "Sign in to HookRelay" });
   await form.getByRole("button", { name: "Create an account" }).click();
   await page
@@ -394,7 +397,7 @@ test("a signed-out tab picks up another tab's account when it regains focus", as
   const other = await context.newPage();
   await openDemo(other);
   await other.getByRole("button", { name: /^Workspace / }).click();
-  await other.getByRole("button", { name: "Use my account" }).click();
+  await other.getByRole("button", { name: "Sign out" }).click();
   await other
     .getByRole("dialog", { name: "Sign in to HookRelay" })
     .getByRole("button", { name: "Create an account" })

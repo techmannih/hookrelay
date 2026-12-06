@@ -500,23 +500,22 @@ export default function Console() {
                 onClick={() => setMenu(false)}
               />
               <div className="k-space-menu">
-                {!session && (
-                  <button onClick={() => showAccess("signup")}>
-                    <Plus size={15} />
-                    Create workspace
-                  </button>
-                )}
-                {(!session || session.workspace.demo) && (
-                  <button onClick={() => showAccess("login")}>
-                    <LogIn size={15} />
-                    {session ? "Use my account" : "Sign in"}
-                  </button>
-                )}
-                {session && (
+                {session ? (
                   <button onClick={logout}>
                     <LogOut size={15} />
                     Sign out
                   </button>
+                ) : (
+                  <>
+                    <button onClick={() => showAccess("signup")}>
+                      <Plus size={15} />
+                      Create workspace
+                    </button>
+                    <button onClick={() => showAccess("login")}>
+                      <LogIn size={15} />
+                      Sign in
+                    </button>
+                  </>
                 )}
               </div>
             </>
