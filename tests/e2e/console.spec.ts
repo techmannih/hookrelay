@@ -265,3 +265,161 @@ test("attempt history distinguishes in-flight, timed-out and finished HTTP work"
   await expect(pending).toContainText("In progress");
   await expect(pending).not.toContainText("0 ms");
 });
+
+test("the workspace menu follows the demo, signed-in and signed-out sessions", async ({
+  page,
+  request,
+}) => {
+  const email = `session-${crypto.randomUUID()}@example.test`;
+  const password = "fixture-amber-lantern";
+  // The API request fixture has its own cookie jar. The browser enters a fresh demo.
+  const signup = await request.post("/api/signup", {
+    data: {
+      email,
+      password,
+      name: "Session Owner",
+      workspaceName: "Owner workspace",
+    },
+  });
+  expect(signup.ok()).toBe(true);
+  const owner = (await signup.json()).workspace.id;
+  const menu = page.getByRole("button", { name: /^Workspace / });
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await openDemo(page);
+  await menu.click();
+  await expect(signIn).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Create workspace" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Create an account" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Use my account" }).click();
+  const form = page.getByRole("dialog", { name: "Sign in to HookRelay" });
+  await form.getByRole("button", { name: "Create an account" }).click();
+  await page
+    .getByRole("dialog", { name: "Create workspace" })
+    .getByRole("button", { name: "Use an existing account" })
+    .click();
+  await form.getByLabel("Email").fill(email);
+  await form.getByLabel("Password").fill(password);
+  await form.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(menu).toContainText("Owner workspace");
+  expect(
+    (await (await page.request.get("/api/session")).json()).workspace.id,
+  ).toBe(owner);
+
+  const checking = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  await page.route(
+    "**/api/session",
+    (route) => route.fulfill({ status: 500, json: {} }),
+    { times: 1 },
+  );
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Unable to open workspace" }),
+  ).toBeVisible();
+  await expect(menu).toBeDisabled();
+  await expect(signIn).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Create workspace" }),
+  ).toHaveCount(0);
+  await page.route(
+    "**/api/session",
+    async (route) => {
+      checking.resolve();
+      await release.promise;
+      await route.continue();
+    },
+    { times: 1 },
+  );
+  await page.getByRole("button", { name: "Try again" }).click();
+  await checking.promise;
+  try {
+    await expect(menu).toBeDisabled();
+    await expect(signIn).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Create workspace" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Open demo workspace" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Workspace owner", { exact: true }),
+    ).toHaveCount(0);
+  } finally {
+    release.resolve();
+  }
+  await expect(menu).toContainText("Owner workspace");
+  await navigate(page, "Events");
+  await menu.click();
+  await expect(signIn).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Use my account" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Create workspace" }),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(form).toBeVisible();
+  expect((await page.request.get("/api/session")).status()).toBe(401);
+  await form.getByRole("button", { name: "Close dialog" }).click();
+  await page.goBack();
+  await expect(
+    page.getByRole("heading", { name: "Welcome to HookRelay" }),
+  ).toBeVisible();
+  await expect(menu).not.toContainText("Owner workspace");
+  await expect(signIn).toBeVisible();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Delivery overview" }),
+  ).toBeVisible();
+  const fresh = await (await page.request.get("/api/session")).json();
+  expect(fresh.workspace.demo).toBe(true);
+  expect(fresh.workspace.id).not.toBe(owner);
+});
+
+test("a signed-out tab picks up another tab's account when it regains focus", async ({
+  page,
+  context,
+}) => {
+  await openDemo(page);
+  const menu = page.getByRole("button", { name: /^Workspace / });
+  await menu.click();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  const entry = page.getByRole("dialog", { name: "Sign in to HookRelay" });
+  await expect(entry).toBeVisible();
+
+  const other = await context.newPage();
+  await openDemo(other);
+  await other.getByRole("button", { name: /^Workspace / }).click();
+  await other.getByRole("button", { name: "Use my account" }).click();
+  await other
+    .getByRole("dialog", { name: "Sign in to HookRelay" })
+    .getByRole("button", { name: "Create an account" })
+    .click();
+  const signup = other.getByRole("dialog", { name: "Create workspace" });
+  await signup.getByLabel("Your name").fill("Other Tab Owner");
+  await signup.getByLabel("Workspace name").fill("Shared browser workspace");
+  await signup
+    .getByLabel("Email")
+    .fill(`refocus-${crypto.randomUUID()}@example.test`);
+  await signup.getByLabel("Password").fill("fixture-lantern-blue");
+  await signup.getByRole("button", { name: "Create workspace" }).click();
+  await expect(
+    other.getByRole("button", { name: /^Workspace / }),
+  ).toContainText("Shared browser workspace");
+  await page.bringToFront();
+  // Headless Chrome can keep both pages visible and omit the native focus event.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(menu).toContainText("Shared browser workspace");
+  await expect(entry).toHaveCount(0);
+  await menu.click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(
+    page.getByRole("button", {
+      name: /^(Sign in|Use my account|Create workspace|Create an account)$/,
+    }),
+  ).toHaveCount(0);
+});
